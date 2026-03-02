@@ -943,9 +943,12 @@ document.addEventListener("DOMContentLoaded", function () {
   el("generate").addEventListener("click", async function () {
     try {
       updatePreview();
-      var inv = (v("invNo") || "0001").replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/\s+/g, "-");
-      var client = (v("cName") || "Client").replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/\s+/g, "-").slice(0, 60);
-      var fileName = "Invoice-" + inv + "-" + client + ".pdf";
+      var safeName = function (s) {
+        return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9\s_-]/g, "").replace(/\s+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
+      };
+      var inv = safeName(v("invNo") || "0001");
+      var client = safeName(v("cName") || "Client").slice(0, 60);
+      var fileName = "Invoice-" + inv + "-" + (client || "Client") + ".pdf";
 
       var clone = el("pdfRoot").cloneNode(true);
       var wrapper = document.createElement("div");
@@ -956,14 +959,23 @@ document.addEventListener("DOMContentLoaded", function () {
       el("generate").disabled = true;
       updateStatus("Generating PDF\u2026");
 
-      await html2pdf().set({
+      var blob = await html2pdf().set({
         margin: [5, 5, 5, 5],
         filename: fileName,
         image: { type: "jpeg", quality: 0.8 },
         html2canvas: { scale: 1.5, useCORS: true, backgroundColor: "#ffffff", height: 1123, width: 794 },
         jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
         pagebreak: { mode: ["avoid-all", "css", "legacy"] }
-      }).from(clone).save();
+      }).from(clone).outputPdf("blob");
+
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
 
       updateStatus("PDF downloaded");
     } catch (err) {
