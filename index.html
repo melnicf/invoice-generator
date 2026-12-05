@@ -29,8 +29,9 @@
 body{font-family:var(--font); margin:0; color:#1e293b; background:var(--bg); line-height:1.6}
 
 .container{max-width:100%; margin:0; padding:24px; padding-bottom:80px}
-.page-header{text-align:center; margin-bottom:32px; padding:32px 0}
-.page-header h1{font-size:2.5rem; font-weight:700; color:var(--primary); margin:0 0 8px}
+.page-header{text-align:center; margin-bottom:32px; padding:32px 0; display:flex; flex-direction:column; align-items:center; gap:8px}
+.page-header h1{font-size:2.5rem; font-weight:700; color:var(--primary); margin:0; display:flex; align-items:center; gap:12px; justify-content:center}
+.page-header h1::before{content:""; width:4px; height:32px; background:var(--primary); border-radius:2px}
 .page-header p{font-size:1.1rem; color:var(--secondary); margin:0}
 
 .grid{display:grid; gap:24px}
@@ -347,6 +348,10 @@ footer{margin-top:16px; font-size:11px; color:var(--muted); display:flex; justif
           <input type="checkbox" id="reverseCharge" />
           <label for="reverseCharge">EU B2B Reverse charge / Third countries (force VAT 0% and show note)</label>
         </div>
+        <div class="checkbox-group" id="forfettarioWrap" style="display:none; margin-top:8px">
+          <input type="checkbox" id="forfettario" />
+          <label for="forfettario">Partita IVA forfettaria — show regime forfettario clause on invoice</label>
+        </div>
         <div class="form-group" style="margin-top:16px">
           <label>PO / Contract Reference (optional)</label>
           <input id="poRef" placeholder="PO-12345" />
@@ -464,6 +469,7 @@ footer{margin-top:16px; font-size:11px; color:var(--muted); display:flex; justif
               <li style="margin-left:20px">BIC/SWIFT: <span id="pBic">—</span></li>
               <li style="margin-left:20px">Account holder: <span id="pAccHolder">—</span></li>
               <li id="pReverseRow" style="display:none"><strong>Reverse charge (EU B2B):</strong> <span class="badge">Reverse charge</span> VAT to be accounted for by the recipient pursuant to Article 196, EU VAT Directive 2006/112/EC.</li>
+              <li id="pForfettRow" style="display:none"><strong>Regime forfettario (partita IVA):</strong> Operazione effettuata ai sensi dell&rsquo;art. 1, commi da 54 a 89, L. n. 190/2014 e successive modifiche. Non si applica l&rsquo;IVA ai sensi dell&rsquo;art. 1, comma 74, L. n. 190/2014 (imposta sostitutiva).</li>
               <li id="pMitpRow" style="display:none"><strong>Moldova IT Park:</strong> Supplier is resident of Moldova IT Park. VAT 0% — Export of services according to Moldovan Tax Code.</li>
               <li><strong>Purpose / Payment reference:</strong>
                 <div class="purpose" id="pPurpose">INVOICE NO 0001</div>
@@ -544,9 +550,11 @@ document.addEventListener("DOMContentLoaded", function () {
   function formatMoney(n) {
     if (isNaN(n) || n === null) n = 0;
     const sym = currencySymbol();
-    const rounded = Math.round(Number(n));
-    const formatted = String(rounded).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-    return sym + " " + formatted;
+    const num = Math.round(Number(n) * 100) / 100;
+    const sign = num < 0 ? "-" : "";
+    const parts = Math.abs(num).toFixed(2).split(".");
+    const formattedInt = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+    return sym + " " + sign + formattedInt + "," + parts[1];
   }
 
   function toast(msg) {
@@ -820,6 +828,11 @@ document.addEventListener("DOMContentLoaded", function () {
     var showReverse = company.vatMode !== "forceZero" && el("reverseCharge") && el("reverseCharge").checked;
     el("pReverseRow").style.display = showReverse ? "" : "none";
 
+    var isItaly = v("companyType") === "italy";
+    if (el("forfettarioWrap")) el("forfettarioWrap").style.display = isItaly ? "" : "none";
+    var showForfett = isItaly && el("forfettario") && el("forfettario").checked;
+    el("pForfettRow").style.display = showForfett ? "" : "none";
+
     // MITP note
     el("pMitpRow").style.display = company.vatMode === "forceZero" ? "" : "none";
 
@@ -851,6 +864,7 @@ document.addEventListener("DOMContentLoaded", function () {
       payMethod: v("payMethod"), accHolder: v("accHolder"), iban: v("iban"), bic: v("bic"),
       officialLink: v("officialLink"), poRef: v("poRef"),
       reverseCharge: el("reverseCharge") ? el("reverseCharge").checked : false,
+      forfettario: el("forfettario") ? el("forfettario").checked : false,
       items: collectItems()
     };
     localStorage.setItem(STORAGE.form, JSON.stringify(data));
@@ -868,11 +882,17 @@ document.addEventListener("DOMContentLoaded", function () {
       if (d.currency) el("currency").value = d.currency;
       ["invNo","issueDate","dueDate",
        "cName","cVat","cStreet","cCity","cPostcode","cCountry","cContact","cEmail",
+       "payMethod","accHolder","iban","bic",
        "poRef"].forEach(function (f) {
         if (d[f]) setV(f, d[f]);
       });
       loadEntityData(v("companyType"));
+      // Form snapshot may be the only place supplier data exists (e.g. older saves or missing inv_entity_*).
+      ENTITY_FIELDS.forEach(function (f) {
+        if (Object.prototype.hasOwnProperty.call(d, f)) setV(f, d[f]);
+      });
       if (d.reverseCharge !== undefined) el("reverseCharge").checked = d.reverseCharge;
+      if (d.forfettario !== undefined && el("forfettario")) el("forfettario").checked = d.forfettario;
       if (d.items && d.items.length) {
         itemsWrap.innerHTML = "";
         d.items.forEach(function (it) { addItem({ description: it.desc || "", qty: it.qty || "1", uom: it.uom || "", unit: it.unit || "0", vat: it.vat || "0" }); });
@@ -933,11 +953,15 @@ document.addEventListener("DOMContentLoaded", function () {
   });
 
   document.querySelectorAll("input, textarea, select").forEach(function (inp) {
+    // Never save on companyType "input": it can fire before "change", so v("companyType") is the new
+    // entity while supplier fields still reflect the old one — saveEntityData would corrupt the other slot.
+    if (inp.id === "companyType") return;
     inp.addEventListener("input", function () { updatePreview(); saveFormData(); });
   });
 
   // Checkbox needs special handling (doesn't fire "input" in all browsers)
   el("reverseCharge").addEventListener("change", function () { updatePreview(); saveFormData(); });
+  el("forfettario").addEventListener("change", function () { updatePreview(); saveFormData(); });
 
   // PDF generation
   el("generate").addEventListener("click", async function () {
